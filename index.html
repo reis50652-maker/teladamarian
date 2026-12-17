@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Minha Transmissão</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Arial,sans-serif;background:#0f1115;color:#eee;min-height:100vh}
+main{max-width:900px;margin:0 auto;padding:20px}
+h1{font-size:24px;margin:0 0 16px}
+.card{background:#1a1d24;border-radius:14px;padding:18px;margin-bottom:16px}
+label{display:block;margin:10px 0 4px;font-size:14px;color:#aab}
+input,select{width:100%;padding:12px;border-radius:8px;border:1px solid #333;background:#0f1115;color:#fff;font-size:16px}
+button{padding:12px 18px;border:0;border-radius:8px;background:#3b82f6;color:#fff;font-size:16px;cursor:pointer;margin:8px 8px 0 0}
+button.sec{background:#2d323c}
+button.red{background:#dc2626}
+button.big{width:100%;padding:18px;font-size:18px}
+video{width:100%;background:#000;border-radius:10px;max-height:70vh}
+.code{font-size:34px;letter-spacing:6px;font-weight:700;color:#60a5fa}
+.row{display:flex;gap:16px;flex-wrap:wrap}
+.row>div{flex:1;min-width:260px}
+#chatlog,#viewers{background:#0f1115;border-radius:8px;padding:10px;height:160px;overflow:auto;font-size:14px}
+#chatlog p{margin:4px 0}
+.v{display:flex;justify-content:space-between;align-items:center;padding:4px 0}
+.v button{margin:0;padding:4px 10px;font-size:13px}
+small{color:#889}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>📺 Minha Transmissão</h1>
+
+<!-- INÍCIO -->
+<section id="home">
+  <div class="card">
+    <button class="big" onclick="show('host')">🖥️ Transmitir minha tela</button>
+    <button class="big sec" onclick="show('guest')">👀 Assistir uma transmissão</button>
+  </div>
+</section>
+
+<!-- QUEM TRANSMITE -->
+<section id="host" hidden>
+  <div class="card" id="hostSetup">
+    <h2>Nova sala</h2>
+    <label>Senha da sala (opcional, mas recomendado)</label>
+    <input id="pass" placeholder="ex: 1234">
+    <label>Qualidade</label>
+    <select id="quality">
+      <option value="1280,720,30,2500000">720p 30fps (leve)</option>
+      <option value="1920,1080,30,4500000" selected>1080p 30fps</option>
+      <option value="1920,1080,60,8000000">1080p 60fps (pesado)</option>
+    </select>
+    <label><input type="checkbox" id="audio" style="width:auto" checked> 🔊 Áudio do computador (som dos vídeos, jogos, etc.)</label>
+    <small>Na janela do navegador, escolha "Tela inteira" ou uma aba e marque "Compartilhar áudio do sistema/da aba".</small>
+    <label><input type="checkbox" id="mic" style="width:auto"> 🎤 Microfone (minha voz)</label>
+    <label>Seu nome no chat</label>
+    <input id="hostName" value="Anfitrião">
+    <button onclick="startHost()">▶️ Começar a transmitir</button>
+    <button class="sec" onclick="show('home')">Voltar</button>
+  </div>
+
+  <div id="hostLive" hidden>
+    <div class="card">
+      <div>Código da sala:</div>
+      <div class="code" id="roomCode">------</div>
+      <button onclick="copyLink(false)">🔗 Copiar link</button>
+      <button class="sec" id="btnLinkPass" onclick="copyLink(true)" hidden>🔗 Copiar link com senha</button>
+      <button class="sec" id="btnMic" onclick="toggleMic()" hidden>🎤 Microfone: ligado</button>
+      <button class="red" onclick="stopHost()">⏹ Encerrar</button>
+      <p><small>Mantenha esta aba aberta enquanto transmite.</small></p>
+    </div>
+    <div class="card"><video id="preview" autoplay muted playsinline></video></div>
+    <div class="row">
+      <div class="card"><b>Quem está assistindo (<span id="count">0</span>)</b><div id="viewers"></div></div>
+      <div class="card"><b>Chat</b><div id="chatlog"></div>
+        <input id="hostMsg" placeholder="Mensagem..." onkeydown="if(event.key==='Enter')hostSend()"></div>
+    </div>
+  </div>
+</section>
+
+<!-- QUEM ASSISTE -->
+<section id="guest" hidden>
+  <div class="card" id="guestSetup">
+    <h2>Entrar na sala</h2>
+    <label>Código da sala</label>
+    <input id="gCode" placeholder="ex: K7P2QX" style="text-transform:uppercase">
+    <label>Senha (se tiver)</label>
+    <input id="gPass">
+    <label>Seu nome</label>
+    <input id="gName" placeholder="Seu nome">
+    <button onclick="joinRoom()">Entrar</button>
+    <button class="sec" onclick="show('home')">Voltar</button>
+    <p id="gStatus"></p>
+  </div>
+  <div id="guestLive" hidden>
+    <div class="card">
+      <video id="remote" autoplay playsinline controls muted></video>
+      <button id="btnSound" class="big" onclick="unmute()">🔊 Toque aqui para ativar o som</button>
+      <button class="sec" onclick="fs()">⛶ Tela cheia</button>
+      <button class="red" onclick="leave()">Sair</button>
+      <p id="gStatus2"><small>Conectando...</small></p>
+    </div>
+    <div class="card"><b>Chat</b><div id="gchatlog" id="chatlog" style="background:#0f1115;border-radius:8px;padding:10px;height:140px;overflow:auto;font-size:14px"></div>
+      <input id="gMsg" placeholder="Mensagem..." onkeydown="if(event.key==='Enter')guestSend()"></div>
+  </div>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const PREFIX = 'mtela-priv-';
+let rawStreams = [], audioCtx = null, micTrack = null;
+let peer, stream, room, password = '', bitrate = 4500000, hostName = 'Anfitrião';
+const viewers = new Map();   // id -> {name, conn, call}
+let gconn, gpeer, gName = '';
+
+function show(id){ ['home','host','guest'].forEach(x => $(x).hidden = x !== id); }
+function genCode(){
+  const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s='';
+  for(let i=0;i<6;i++) s+=c[Math.floor(Math.random()*c.length)];
+  return s;
+}
+function esc(t){ return String(t).replace(/[&<>"]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m])); }
+
+/* ================= ANFITRIÃO ================= */
+async function startHost(){
+  const [w,h,f,b] = $('quality').value.split(',').map(Number);
+  bitrate = b;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia){
+    alert('Este navegador/aparelho não permite transmitir a tela. Use um computador (Chrome, Edge ou Firefox).');
+    return;
+  }
+  let screen;
+  try{
+    screen = await navigator.mediaDevices.getDisplayMedia({
+      video:{width:{ideal:w},height:{ideal:h},frameRate:{ideal:f}},
+      audio: $('audio').checked
+    });
+  }catch(e){ return; }
+  rawStreams = [screen];
+  let micStream = null;
+  if($('mic').checked){
+    try{
+      micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      rawStreams.push(micStream);
+    }catch(e){ alert('Não consegui acessar o microfone. A transmissão seguirá sem ele.'); }
+  }
+  const sysAudio = screen.getAudioTracks().length > 0;
+  if($('audio').checked && !sysAudio){
+    alert('O áudio do computador não foi compartilhado. Na próxima vez, marque "Compartilhar áudio" na janela de escolha da tela.');
+  }
+  // junta vídeo + (áudio do sistema e/ou microfone)
+  stream = new MediaStream([screen.getVideoTracks()[0]]);
+  if(sysAudio && micStream){
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const dest = audioCtx.createMediaStreamDestination();
+    audioCtx.createMediaStreamSource(new MediaStream([screen.getAudioTracks()[0]])).connect(dest);
+    audioCtx.createMediaStreamSource(micStream).connect(dest);
+    stream.addTrack(dest.stream.getAudioTracks()[0]);
+  } else if(sysAudio){
+    stream.addTrack(screen.getAudioTracks()[0]);
+  } else if(micStream){
+    stream.addTrack(micStream.getAudioTracks()[0]);
+  }
+  micTrack = micStream ? micStream.getAudioTracks()[0] : null;
+  $('btnMic').hidden = !micTrack;
+  password = $('pass').value.trim();
+  hostName = $('hostName').value.trim() || 'Anfitrião';
+  screen.getVideoTracks()[0].onended = stopHost;
+  $('preview').srcObject = stream;
+  openPeer();
+}
+
+function openPeer(){
+  room = genCode();
+  peer = new Peer(PREFIX + room);
+  peer.on('open', () => {
+    $('roomCode').textContent = room;
+    $('btnLinkPass').hidden = !password;
+    $('hostSetup').hidden = true; $('hostLive').hidden = false;
+  });
+  peer.on('error', e => {
+    if(e.type === 'unavailable-id'){ peer.destroy(); openPeer(); }
+    else alert('Erro de conexão: ' + e.type);
+  });
+  peer.on('connection', conn => {
+    conn.on('data', d => hostData(conn, d));
+    conn.on('close', () => removeViewer(conn.peer));
+  });
+}
+
+function hostData(conn, d){
+  if(d.t === 'join'){
+    if(password && d.pass !== password){
+      conn.send({t:'denied'});
+      setTimeout(()=>conn.close(), 500);
+      return;
+    }
+    const v = {name: String(d.name||'Visitante').slice(0,30), conn};
+    viewers.set(conn.peer, v);
+    conn.send({t:'ok', host: hostName});
+    v.call = peer.call(conn.peer, stream);
+    tune(v.call);
+    renderViewers();
+    broadcast({t:'chat', name:'•', text: v.name + ' entrou'});
+    addChat('•', v.name + ' entrou');
+  } else if(d.t === 'chat' && viewers.has(conn.peer)){
+    const name = viewers.get(conn.peer).name;
+    const text = String(d.text||'').slice(0,300);
+    broadcast({t:'chat', name, text});
+    addChat(name, text);
+  }
+}
+
+function tune(call){
+  setTimeout(() => {
+    try{
+      call.peerConnection.getSenders().forEach(s => {
+        if(s.track && s.track.kind === 'video'){
+          const p = s.getParameters();
+          if(!p.encodings || !p.encodings.length) p.encodings = [{}];
+          p.encodings[0].maxBitrate = bitrate;
+          s.setParameters(p).catch(()=>{});
+        }
+      });
+    }catch(e){}
+  }, 1000);
+}
+
+function broadcast(msg){ viewers.forEach(v => { try{ v.conn.send(msg); }catch(e){} }); }
+function removeViewer(id){
+  const v = viewers.get(id);
+  if(v){ viewers.delete(id); renderViewers(); addChat('•', v.name + ' saiu'); }
+}
+function kick(id){
+  const v = viewers.get(id); if(!v) return;
+  try{ v.conn.send({t:'kicked'}); }catch(e){}
+  setTimeout(()=>{ try{v.call&&v.call.close();v.conn.close();}catch(e){} }, 300);
+  viewers.delete(id); renderViewers();
+}
+function renderViewers(){
+  $('count').textContent = viewers.size;
+  $('viewers').innerHTML = [...viewers].map(([id,v]) =>
+    `<div class="v"><span>${esc(v.name)}</span><button class="red" onclick="kick('${id}')">Remover</button></div>`).join('');
+}
+function addChat(name, text){
+  const el = $('chatlog'); el.innerHTML += `<p><b>${esc(name)}:</b> ${esc(text)}</p>`; el.scrollTop = el.scrollHeight;
+}
+function hostSend(){
+  const t = $('hostMsg').value.trim(); if(!t) return;
+  $('hostMsg').value = '';
+  broadcast({t:'chat', name:hostName, text:t}); addChat(hostName, t);
+}
+function copyLink(withPass){
+  let url = location.origin + location.pathname + '?sala=' + room;
+  if(withPass && password) url += '&senha=' + encodeURIComponent(password);
+  navigator.clipboard.writeText(url).then(()=>alert('Link copiado!'), ()=>prompt('Copie o link:', url));
+}
+function toggleMic(){
+  if(!micTrack) return;
+  micTrack.enabled = !micTrack.enabled;
+  $('btnMic').textContent = '🎤 Microfone: ' + (micTrack.enabled ? 'ligado' : 'mudo');
+}
+function stopHost(){
+  broadcast({t:'ended'});
+  setTimeout(()=>{ try{peer.destroy();}catch(e){} }, 300);
+  if(stream) stream.getTracks().forEach(t => t.stop());
+  rawStreams.forEach(s => s.getTracks().forEach(t => t.stop())); rawStreams = [];
+  if(audioCtx){ try{audioCtx.close();}catch(e){} audioCtx = null; }
+  viewers.clear(); stream = null; micTrack = null;
+  $('hostLive').hidden = true; $('hostSetup').hidden = false; $('chatlog').innerHTML = '';
+  show('home');
+}
+
+/* ================= ESPECTADOR ================= */
+function joinRoom(){
+  const code = $('gCode').value.trim().toUpperCase();
+  gName = $('gName').value.trim() || 'Visitante';
+  if(!code){ $('gStatus').textContent = 'Digite o código da sala.'; return; }
+  $('gStatus').textContent = 'Procurando sala...';
+  gpeer = new Peer();
+  gpeer.on('error', e => {
+    $('gStatus').textContent = e.type === 'peer-unavailable' ? 'Sala não encontrada. Confira o código.' : 'Erro de conexão: ' + e.type;
+  });
+  gpeer.on('call', call => {
+    call.answer();
+    call.on('stream', s => {
+      const v = $('remote'); v.srcObject = s; v.play().catch(()=>{});
+      $('gStatus2').innerHTML = '<small>Ao vivo ✅</small>';
+    });
+  });
+  gpeer.on('open', () => {
+    gconn = gpeer.connect(PREFIX + code, {reliable:true});
+    gconn.on('open', () => gconn.send({t:'join', name:gName, pass:$('gPass').value.trim()}));
+    gconn.on('data', d => {
+      if(d.t === 'ok'){ $('guestSetup').hidden = true; $('guestLive').hidden = false; }
+      else if(d.t === 'denied'){ $('gStatus').textContent = 'Senha incorreta.'; gpeer.destroy(); }
+      else if(d.t === 'chat'){ gchat(d.name, d.text); }
+      else if(d.t === 'kicked'){ alert('Você foi removido da sala.'); leave(); }
+      else if(d.t === 'ended'){ alert('A transmissão foi encerrada.'); leave(); }
+    });
+    gconn.on('close', () => { if(!$('guestLive').hidden) $('gStatus2').innerHTML = '<small>Conexão encerrada.</small>'; });
+  });
+}
+function gchat(name, text){
+  const el = $('gchatlog'); el.innerHTML += `<p style="margin:4px 0"><b>${esc(name)}:</b> ${esc(text)}</p>`; el.scrollTop = el.scrollHeight;
+}
+function guestSend(){
+  const t = $('gMsg').value.trim(); if(!t || !gconn) return;
+  $('gMsg').value = ''; gconn.send({t:'chat', text:t});
+}
+function unmute(){ const v = $('remote'); v.muted = false; v.volume = 1; v.play().catch(()=>{}); $('btnSound').hidden = true; }
+function fs(){ const v = $('remote'); (v.requestFullscreen || v.webkitRequestFullscreen).call(v); }
+function leave(){
+  try{ gpeer.destroy(); }catch(e){}
+  $('guestLive').hidden = true; $('guestSetup').hidden = false; $('gStatus').textContent = ''; $('gchatlog').innerHTML = '';
+  show('home');
+}
+
+/* abrir direto pelo link */
+const q = new URLSearchParams(location.search);
+if(q.get('sala')){
+  show('guest');
+  $('gCode').value = q.get('sala');
+  if(q.get('senha')) $('gPass').value = q.get('senha');
+}
+</script>
+</body>
+</html>
