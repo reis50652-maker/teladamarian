@@ -45,6 +45,9 @@ small{color:#889}
 <section id="host" hidden>
   <div class="card" id="hostSetup">
     <h2>Nova sala</h2>
+    <label>Nome da sala (aparece na lista)</label>
+    <input id="roomName" placeholder="ex: Filme de sexta">
+    <label><input type="checkbox" id="listed" style="width:auto" checked> Mostrar esta sala na lista de salas</label>
     <label>Senha da sala (opcional, mas recomendado)</label>
     <input id="pass" placeholder="ex: 1234">
     <label>Qualidade</label>
@@ -85,14 +88,19 @@ small{color:#889}
 <!-- QUEM ASSISTE -->
 <section id="guest" hidden>
   <div class="card" id="guestSetup">
-    <h2>Entrar na sala</h2>
-    <label>Código da sala</label>
-    <input id="gCode" placeholder="ex: K7P2QX" style="text-transform:uppercase">
-    <label>Senha (se tiver)</label>
-    <input id="gPass">
+    <h2>Salas ao vivo</h2>
     <label>Seu nome</label>
     <input id="gName" placeholder="Seu nome">
-    <button onclick="joinRoom()">Entrar</button>
+    <div id="roomList" style="margin-top:12px"><small>Procurando salas...</small></div>
+    <button class="sec" onclick="loadRooms(true)">🔄 Atualizar lista</button>
+    <details id="manual" style="margin-top:14px">
+      <summary>Entrar com código</summary>
+      <label>Código da sala</label>
+      <input id="gCode" placeholder="ex: K7P2QX" style="text-transform:uppercase">
+      <label>Senha (se tiver)</label>
+      <input id="gPass">
+      <button onclick="joinRoom()">Entrar</button>
+    </details>
     <button class="sec" onclick="show('home')">Voltar</button>
     <p id="gStatus"></p>
   </div>
@@ -118,7 +126,61 @@ let peer, stream, room, password = '', bitrate = 4500000, hostName = 'Anfitrião
 const viewers = new Map();   // id -> {name, conn, call}
 let gconn, gpeer, gName = '';
 
-function show(id){ ['home','host','guest'].forEach(x => $(x).hidden = x !== id); }
+/* ===== Lista de salas (guardada no Netlify Database via /api/rooms) ===== */
+const ANN_EVERY = 60000;                     // renova o anúncio da sala a cada 1 minuto
+let annTimer = null, roomName = '', listed = true, roomsTimer = null, lastSig = '', hostToken = '';
+
+function newToken(){
+  const a = new Uint8Array(24); crypto.getRandomValues(a);
+  return Array.from(a, b => b.toString(16).padStart(2,'0')).join('');
+}
+function announce(type){
+  if(!listed || !room) return;
+  if(type === 'close'){
+    const body = JSON.stringify({code:room, token:hostToken});
+    if(navigator.sendBeacon && navigator.sendBeacon('/api/rooms/close', body)) return;
+    fetch('/api/rooms/close', {method:'POST', body, keepalive:true}).catch(()=>{});
+    return;
+  }
+  fetch('/api/rooms', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({code:room, token:hostToken, name:roomName, lock:!!password})}).catch(()=>{});
+}
+window.addEventListener('pagehide', () => { if(stream) announce('close'); });
+
+async function loadRooms(force){
+  const box = $('roomList');
+  try{
+    const r = await fetch('/api/rooms', {cache:'no-store'});
+    if(!r.ok) throw new Error(r.status);
+    const rooms = (await r.json()).filter(d => /^[A-Z2-9]{6}$/.test(d.code));
+    const sig = JSON.stringify(rooms.map(d => d.code + d.name + d.lock));
+    if(sig === lastSig && !force) return;   // não apaga a senha que a pessoa está digitando
+    lastSig = sig;
+    if(!rooms.length){ box.innerHTML = '<small>Nenhuma sala ao vivo agora. Se você tem um código, use "Entrar com código".</small>'; return; }
+    box.innerHTML = rooms.map((d,i) =>
+      `<div class="card" style="background:#0f1115;margin:8px 0"><b>${esc(String(d.name||'Sala').slice(0,40))}</b> ${d.lock?'🔒':''}<br>` +
+      (d.lock ? `<input id="lp${i}" type="password" placeholder="Senha" style="margin-top:8px">` : '') +
+      `<button onclick="enterFromList('${d.code}',${i})">Entrar</button></div>`).join('');
+  }catch(e){
+    lastSig = '';
+    box.innerHTML = '<small>Não consegui carregar a lista. Use "Entrar com código".</small>';
+  }
+}
+function enterFromList(code, i){
+  $('gCode').value = code;
+  const p = $('lp' + i);
+  $('gPass').value = p ? p.value.trim() : '';
+  joinRoom();
+}
+
+function show(id){
+  ['home','host','guest'].forEach(x => $(x).hidden = x !== id);
+  clearInterval(roomsTimer);
+  if(id === 'guest'){
+    loadRooms(true);
+    roomsTimer = setInterval(() => { if(!$('guestSetup').hidden) loadRooms(false); }, 10000);
+  }
+}
 function genCode(){
   const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s='';
   for(let i=0;i<6;i++) s+=c[Math.floor(Math.random()*c.length)];
@@ -175,6 +237,8 @@ async function startHost(){
   $('btnMic').hidden = !micTrack;
   password = $('pass').value.trim();
   hostName = $('hostName').value.trim() || 'Anfitrião';
+  roomName = ($('roomName').value.trim() || ('Sala de ' + hostName)).slice(0,40);
+  listed = $('listed').checked;
   screen.getVideoTracks()[0].onended = stopHost;
   $('preview').srcObject = stream;
   openPeer();
@@ -182,9 +246,13 @@ async function startHost(){
 
 function openPeer(){
   room = genCode();
+  hostToken = newToken();
   peer = new Peer(PREFIX + room);
   peer.on('open', () => {
     $('roomCode').textContent = room;
+    announce('open');
+    clearInterval(annTimer);
+    annTimer = setInterval(() => announce('open'), ANN_EVERY);
     $('btnLinkPass').hidden = !password;
     $('hostSetup').hidden = true; $('hostLive').hidden = false;
   });
@@ -323,6 +391,7 @@ function toggleMic(){
   $('btnMic').textContent = '🎤 Microfone: ' + (micTrack.enabled ? 'ligado' : 'mudo');
 }
 function stopHost(){
+  clearInterval(annTimer); announce('close'); room = null;
   broadcast({t:'ended'});
   setTimeout(()=>{ try{peer.destroy();}catch(e){} }, 300);
   if(stream) stream.getTracks().forEach(t => t.stop());
@@ -384,6 +453,7 @@ if(q.get('sala')){
   show('guest');
   $('gCode').value = q.get('sala');
   if(q.get('senha')) $('gPass').value = q.get('senha');
+  $('manual').open = true;
 }
 </script>
 </body>
