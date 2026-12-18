@@ -1,0 +1,7 @@
+node_modules
+.netlify/db
+.netlify/functions-serve
+.netlify/functions-internal
+.netlify/blobs-serve
+.netlify/state.json
+.netlify/v1
