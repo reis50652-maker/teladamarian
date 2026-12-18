@@ -68,6 +68,7 @@ small{color:#889}
       <div class="code" id="roomCode">------</div>
       <button onclick="copyLink(false)">🔗 Copiar link</button>
       <button class="sec" id="btnLinkPass" onclick="copyLink(true)" hidden>🔗 Copiar link com senha</button>
+      <button onclick="swapScreen()">🔄 Trocar tela/janela</button>
       <button class="sec" id="btnMic" onclick="toggleMic()" hidden>🎤 Microfone: ligado</button>
       <button class="red" onclick="stopHost()">⏹ Encerrar</button>
       <p><small>Mantenha esta aba aberta enquanto transmite.</small></p>
@@ -165,6 +166,11 @@ async function startHost(){
   } else if(micStream){
     stream.addTrack(micStream.getAudioTracks()[0]);
   }
+  if(!stream.getAudioTracks().length){
+    // faixa de áudio silenciosa: permite trocar o áudio depois sem recriar a sala
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    stream.addTrack(audioCtx.createMediaStreamDestination().stream.getAudioTracks()[0]);
+  }
   micTrack = micStream ? micStream.getAudioTracks()[0] : null;
   $('btnMic').hidden = !micTrack;
   password = $('pass').value.trim();
@@ -258,6 +264,58 @@ function copyLink(withPass){
   let url = location.origin + location.pathname + '?sala=' + room;
   if(withPass && password) url += '&senha=' + encodeURIComponent(password);
   navigator.clipboard.writeText(url).then(()=>alert('Link copiado!'), ()=>prompt('Copie o link:', url));
+}
+async function swapScreen(){
+  if(!stream) return;
+  const [w,h,f] = $('quality').value.split(',').map(Number);
+  let ns;
+  try{
+    ns = await navigator.mediaDevices.getDisplayMedia({
+      video:{width:{ideal:w},height:{ideal:h},frameRate:{ideal:f}},
+      audio: $('audio').checked
+    });
+  }catch(e){ return; } // cancelou: continua com a tela atual
+  const nv = ns.getVideoTracks()[0];
+  const sys = ns.getAudioTracks()[0] || null;
+  const mic = rawStreams[1] || null;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const oldCtx = audioCtx; audioCtx = null;
+  let na;
+  if(sys && mic){
+    audioCtx = new AC();
+    const dest = audioCtx.createMediaStreamDestination();
+    audioCtx.createMediaStreamSource(new MediaStream([sys])).connect(dest);
+    audioCtx.createMediaStreamSource(mic).connect(dest);
+    na = dest.stream.getAudioTracks()[0];
+  } else if(sys){ na = sys; }
+  else if(mic){ na = mic.getAudioTracks()[0]; }
+  else {
+    audioCtx = new AC();
+    na = audioCtx.createMediaStreamDestination().stream.getAudioTracks()[0];
+  }
+  // troca o vídeo e o áudio para quem já está assistindo
+  const jobs = [];
+  viewers.forEach(v => {
+    try{
+      v.call.peerConnection.getSenders().forEach(s => {
+        if(!s.track) return;
+        if(s.track.kind === 'video') jobs.push(s.replaceTrack(nv));
+        else if(s.track.kind === 'audio') jobs.push(s.replaceTrack(na));
+      });
+    }catch(e){}
+  });
+  await Promise.allSettled(jobs);
+  // atualiza o que novos espectadores vão receber
+  stream.getTracks().forEach(t => stream.removeTrack(t));
+  stream.addTrack(nv); stream.addTrack(na);
+  $('preview').srcObject = stream;
+  // encerra a captura antiga
+  const old = rawStreams[0];
+  if(old){ old.getTracks().forEach(t => { t.onended = null; t.stop(); }); }
+  rawStreams[0] = ns;
+  nv.onended = stopHost;
+  if(oldCtx){ try{ oldCtx.close(); }catch(e){} }
+  if($('audio').checked && !sys) alert('A nova tela foi trocada, mas sem o áudio do computador. Marque "Compartilhar áudio" na janela de escolha.');
 }
 function toggleMic(){
   if(!micTrack) return;
